@@ -3941,9 +3941,9 @@ function cmsVend(box){
     else { const {grav, nomeV, cardGrav} = await cardGravado(CMS_MES);
       box.innerHTML = `${avisoPHC}<div class="card"><div class="row" style="gap:16px;align-items:flex-end;flex-wrap:wrap">${cmsMesSel()}<span class="sp"></span><button class="btn pri" id="cms-conc">Conciliar RUN com os PN</button></div>
         <p class="muted" style="font-size:13px;margin-bottom:0">RUN de ${mesTxt(CMS_MES)}: ${R.linhas.length} linhas, ${eur(R.linhas.reduce((a,l)=>a+l[RL.val],0))} €. Para obter o cálculo por vendedor, as linhas por imputar, as diferenças com o PHC e o botão «Fechar RUN», carregue em <b>«Conciliar RUN com os PN»</b> (lê os PN da plataforma).</p></div>
-        <div id="cms-mapa"></div><div id="cms-pt"></div>`;
+        <div id="cms-mapa"></div><div id="cms-pt"></div>${trCard()}`;
       $('#cms-conc').onclick = () => { CMS_CONC = CMS_MES; cmsVend(box); };
-      ligaMes(()=>cmsVend(box)); desenharPremios($('#cms-pt'));
+      ligaMes(()=>cmsVend(box)); desenharPremios($('#cms-pt')); trLiga();
       box.querySelectorAll('[data-gv]').forEach(b=>b.onclick=()=>{ const g=grav.find(x=>x.id===b.dataset.gv); if (g) verGravado(g, nomeV(g.uid)); });
       cardMapa(CMS_MES, R).then(h=>{ const el=$('#cms-mapa'); if (el) { el.innerHTML=h||`<div class="card"><h2 style="margin:0">Mapa de pagamentos · recibo de ${reciboTxt(CMS_MES)} (RUN de ${mesTxt(CMS_MES)})</h2><p class="muted" style="margin:6px 0 0">Ainda sem valores gravados para este RUN. Confira o cálculo e carregue em «Gravar rascunho»: o mapa aparece aqui.</p></div>`; $('#mp-x')?.addEventListener('click', ()=>descarregarMapa(CMS_MES).catch(e=>toast(errTxt(e),true))); el.querySelectorAll('[data-gv]').forEach(b=>b.onclick=()=>{ const g=grav.find(x=>x.id===b.dataset.gv); if (g) verGravado(g, nomeV(g.uid)); }); } });
       return; }
@@ -3974,11 +3974,7 @@ ${isMaster()?`      <div class="card scroll"><h2>Cálculo da plataforma · RUN d
         <p class="muted" style="font-size:12px;margin-top:0">O PN existe, mas o vendedor do PHC não tem utilizador na plataforma, por isso a comissão não tem a quem ser imputada. Crie o utilizador na Administração com o nº de vendedor PHC (se já saiu, crie-o <b>inativo</b>: não entra na app, mas fica dono dos seus PN, comissões e charge-backs) e repita Administração › Importar PN do PHC.</p>
         <table><thead><tr><th>Vendedor no PHC</th><th>Nº PHC</th><th class="num">Linhas</th><th>PN</th></tr></thead><tbody>${Object.values(g).sort((a,b)=>b.n-a.n).map(o=>`<tr><td><b>${esc(o.nome)}</b></td><td>${esc(o.phc)}</td><td class="num">${o.n}</td><td style="font-size:12px">${[...o.pns].slice(0,25).map(esc).join(', ')}${o.pns.size>25?' …':''}</td></tr>`).join('')}</tbody></table></div>`; })():''}
       <div class="card scroll"><h2>Procurar no RUN</h2><p class="muted" style="font-size:12px;margin-top:0">Todas as linhas do RUN (upfront, charge-backs, prémios, ajustes) e onde ficou cada uma: PN e vendedor, por imputar ou na agência.</p>
-      <input id="rs-q" placeholder="POS, MSISDN, NIF ou código (ex.: POS000000080725767, 917569186, CR_CTRA)" style="width:100%;max-width:520px;margin-bottom:8px"><div id="rs-r"></div></div>
-      <div class="card scroll"><h2>Procurar em todos os RUN</h2><p class="muted" style="font-size:12px;margin-top:0">Um POS, MSISDN, NIF ou código em vários meses de uma vez: o que a Vodafone pagou em cada RUN, em que PN e vendedor ficou${isMaster()?' e a comissão do vendedor':''}. Só procura ao carregar no botão.</p>
-        <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:240px"><label>POS, MSISDN, NIF ou código</label><input id="tr-q" style="width:100%"></div>
-          <div><label>De</label><input type="month" id="tr-de" value="${somaMeses(mesLocal(),-12)}" style="width:150px"></div><div><label>Até</label><input type="month" id="tr-ate" value="${somaMeses(mesLocal(),-1)}" style="width:150px"></div>
-          <button class="btn pri" id="tr-go">Procurar</button></div><div id="tr-r" style="margin-top:10px"></div></div>
+      <input id="rs-q" placeholder="POS, MSISDN, NIF ou código (ex.: POS000000080725767, 917569186, CR_CTRA)" style="width:100%;max-width:520px;margin-bottom:8px"><div id="rs-r"></div></div>${trCard()}
       <div class="card scroll"><h2>Linhas por imputar (${sem.length})</h2><p class="muted" style="font-size:12px;margin-top:0">POS que não existe em nenhum PN da plataforma. Use «Atribuir» para procurar o PN certo (por NIF, MSISDN, contrato VDF ou nº do PN) e atribuir a linha ou associar o POS ao PN.</p>
       <input id="lpi-f" placeholder="Filtrar por qualquer dado da linha: código, POS, NIF, conta, MSISDN, plano, oportunidade, SFID…" style="width:100%;max-width:520px;margin-bottom:8px">
       ${R.linhas.some(l=>l.length>19)?'':'<p class="muted" style="font-size:12px;margin-top:0">Este RUN foi importado antes de 12/10/2026 e só tem os dados principais. Para ver também conta, oportunidade, tipo de cliente, produto e restantes colunas, importe de novo o ficheiro em «RUN Vodafone» (as atribuições manuais mantêm-se).</p>'}
@@ -4006,8 +4002,7 @@ ${isMaster()?`      <div class="card scroll"><h2>Cálculo da plataforma · RUN d
         <div class="row"><span class="sp"></span><button class="btn" id="c">Fechar</button></div>`, (m,close)=>{ m.querySelector('#c').onclick=()=>{ close(); cmsVend(box); }; }); } });
     box.querySelectorAll('[data-dif]').forEach(a=>a.onclick=e=>{ e.preventDefault(); compararPHC(a.dataset.dif, casa, gravDe(a.dataset.dif), CMS_MES); });
     $('#cms-reab')?.addEventListener('click', async()=>{ try { if (await fecharRun(CMS_MES, false)) cmsVend(box); } catch(e){ toast(errTxt(e), true); } });
-    $('#tr-go')?.addEventListener('click', async()=>{ const b=$('#tr-go'); b.disabled=true; try { await procurarTodosRuns($('#tr-q').value, $('#tr-de').value, $('#tr-ate').value, $('#tr-r')); } catch(e){ $('#tr-r').innerHTML=`<p>Erro: ${esc(errTxt(e))}</p>`; } finally { b.disabled=false; } });
-    $('#tr-q')?.addEventListener('keydown', e=>{ if (e.key==='Enter') $('#tr-go').click(); });
+    trLiga();
     $('#rs-q')?.addEventListener('input', e=>{ const q=e.target.value.trim().toUpperCase(), qd=q.replace(/\D/g,''), el=$('#rs-r'); if (q.length<4) { el.innerHTML=''; return; }
       const L=casa.filter(x=>{ const l=x.l; return [l[RL.pos],l[RL.cod],l[RL.nif]].some(v=>String(v||'').toUpperCase().includes(q)) || (qd.length>=6 && [l[RL.msisdn],l[RL.nif]].some(v=>String(v||'').replace(/\D/g,'').includes(qd))); });
       const onde = x => x.agencia ? `<span class="badge">agência</span> ${esc(x.agencia.motivo||'')}` : x.f==='ag' ? '<span class="badge">agência (sem POS)</span>' : !x.r ? `<b style="color:var(--red-d)">por imputar</b>${x.sug?` <span class="muted">(sugestão: PN ${esc(String(x.sug.numero||''))} pelo MSISDN)</span>`:''}`
@@ -4251,6 +4246,14 @@ async function finalizarRun(mes, casa, R){
   await setDoc(doc(db,'runs',mes), {gravadoEm:serverTimestamp(), gravadoPor:S.me.nome, publicadoEm:new Date().toISOString()}, {merge:true});
   await logAlt({tipo:'RUN finalizado', desde:mes, resumo:`RUN de ${mesTxt(mes)}: comissões ${R.rascEm?'publicadas':'do PHC mantidas'}; produção de ${mesTxt(mes)} fechada${abertos.length?`; ${abertos.length} RPN em aberto (${ok.mot})`:''}`});
   CMS_RUN = null; toast(`RUN de ${mesTxt(mes)} finalizado.`); return true;
+}
+const trCard = () => `<div class="card scroll"><h2>Procurar em todos os RUN</h2><p class="muted" style="font-size:12px;margin-top:0">Um POS, MSISDN, NIF ou código em vários meses de uma vez: o que a Vodafone pagou em cada RUN, em que PN e vendedor ficou${isMaster()?' e a comissão do vendedor':''}. Só procura ao carregar no botão.</p>
+        <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:240px"><label>POS, MSISDN, NIF ou código</label><input id="tr-q" style="width:100%"></div>
+          <div><label>De</label><input type="month" id="tr-de" value="${somaMeses(mesLocal(),-12)}" style="width:150px"></div><div><label>Até</label><input type="month" id="tr-ate" value="${somaMeses(mesLocal(),-1)}" style="width:150px"></div>
+          <button class="btn pri" id="tr-go">Procurar</button></div><div id="tr-r" style="margin-top:10px"></div></div>`;
+function trLiga(){
+    $('#tr-go')?.addEventListener('click', async()=>{ const b=$('#tr-go'); b.disabled=true; try { await procurarTodosRuns($('#tr-q').value, $('#tr-de').value, $('#tr-ate').value, $('#tr-r')); } catch(e){ $('#tr-r').innerHTML=`<p>Erro: ${esc(errTxt(e))}</p>`; } finally { b.disabled=false; } });
+    $('#tr-q')?.addEventListener('keydown', e=>{ if (e.key==='Enter') $('#tr-go').click(); });
 }
 // ---- Procurar em todos os RUN (Master / BO Financeiro): lê cada RUN do intervalo só ao carregar no botão ----
 async function procurarTodosRuns(qIn, de, ate, el){
