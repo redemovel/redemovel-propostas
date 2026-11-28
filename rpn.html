@@ -3782,6 +3782,10 @@ ${isMaster()?`      <div class="card scroll"><h2>Cálculo da plataforma · RUN d
         <table><thead><tr><th>Vendedor no PHC</th><th>Nº PHC</th><th class="num">Linhas</th><th>PN</th></tr></thead><tbody>${Object.values(g).sort((a,b)=>b.n-a.n).map(o=>`<tr><td><b>${esc(o.nome)}</b></td><td>${esc(o.phc)}</td><td class="num">${o.n}</td><td style="font-size:12px">${[...o.pns].slice(0,25).map(esc).join(', ')}${o.pns.size>25?' …':''}</td></tr>`).join('')}</tbody></table></div>`; })():''}
       <div class="card scroll"><h2>Procurar no RUN</h2><p class="muted" style="font-size:12px;margin-top:0">Todas as linhas do RUN (upfront, charge-backs, prémios, ajustes) e onde ficou cada uma: PN e vendedor, por imputar ou na agência.</p>
       <input id="rs-q" placeholder="POS, MSISDN, NIF ou código (ex.: POS000000080725767, 917569186, CR_CTRA)" style="width:100%;max-width:520px;margin-bottom:8px"><div id="rs-r"></div></div>
+      <div class="card scroll"><h2>Procurar em todos os RUN</h2><p class="muted" style="font-size:12px;margin-top:0">Um POS, MSISDN, NIF ou código em vários meses de uma vez: o que a Vodafone pagou em cada RUN, em que PN e vendedor ficou${isMaster()?' e a comissão do vendedor':''}. Só procura ao carregar no botão.</p>
+        <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:240px"><label>POS, MSISDN, NIF ou código</label><input id="tr-q" style="width:100%"></div>
+          <div><label>De</label><input type="month" id="tr-de" value="${somaMeses(mesLocal(),-12)}" style="width:150px"></div><div><label>Até</label><input type="month" id="tr-ate" value="${somaMeses(mesLocal(),-1)}" style="width:150px"></div>
+          <button class="btn pri" id="tr-go">Procurar</button></div><div id="tr-r" style="margin-top:10px"></div></div>
       <div class="card scroll"><h2>Linhas por imputar (${sem.length})</h2><p class="muted" style="font-size:12px;margin-top:0">POS que não existe em nenhum PN da plataforma. Use «Atribuir» para procurar o PN certo (por NIF, MSISDN, contrato VDF ou nº do PN) e atribuir a linha ou associar o POS ao PN.</p>
       <input id="lpi-f" placeholder="Filtrar por qualquer dado da linha: código, POS, NIF, conta, MSISDN, plano, oportunidade, SFID…" style="width:100%;max-width:520px;margin-bottom:8px">
       ${R.linhas.some(l=>l.length>19)?'':'<p class="muted" style="font-size:12px;margin-top:0">Este RUN foi importado antes de 12/10/2026 e só tem os dados principais. Para ver também conta, oportunidade, tipo de cliente, produto e restantes colunas, importe de novo o ficheiro em «RUN Vodafone» (as atribuições manuais mantêm-se).</p>'}
@@ -3809,6 +3813,8 @@ ${isMaster()?`      <div class="card scroll"><h2>Cálculo da plataforma · RUN d
         <div class="row"><span class="sp"></span><button class="btn" id="c">Fechar</button></div>`, (m,close)=>{ m.querySelector('#c').onclick=()=>{ close(); cmsVend(box); }; }); } });
     box.querySelectorAll('[data-dif]').forEach(a=>a.onclick=e=>{ e.preventDefault(); compararPHC(a.dataset.dif, casa, gravDe(a.dataset.dif), CMS_MES); });
     $('#cms-reab')?.addEventListener('click', async()=>{ try { if (await fecharRun(CMS_MES, false)) cmsVend(box); } catch(e){ toast(errTxt(e), true); } });
+    $('#tr-go')?.addEventListener('click', async()=>{ const b=$('#tr-go'); b.disabled=true; try { await procurarTodosRuns($('#tr-q').value, $('#tr-de').value, $('#tr-ate').value, $('#tr-r')); } catch(e){ $('#tr-r').innerHTML=`<p>Erro: ${esc(errTxt(e))}</p>`; } finally { b.disabled=false; } });
+    $('#tr-q')?.addEventListener('keydown', e=>{ if (e.key==='Enter') $('#tr-go').click(); });
     $('#rs-q')?.addEventListener('input', e=>{ const q=e.target.value.trim().toUpperCase(), qd=q.replace(/\D/g,''), el=$('#rs-r'); if (q.length<4) { el.innerHTML=''; return; }
       const L=casa.filter(x=>{ const l=x.l; return [l[RL.pos],l[RL.cod],l[RL.nif]].some(v=>String(v||'').toUpperCase().includes(q)) || (qd.length>=6 && [l[RL.msisdn],l[RL.nif]].some(v=>String(v||'').replace(/\D/g,'').includes(qd))); });
       const onde = x => x.agencia ? `<span class="badge">agência</span> ${esc(x.agencia.motivo||'')}` : x.f==='ag' ? '<span class="badge">agência (sem POS)</span>' : !x.r ? `<b style="color:var(--red-d)">por imputar</b>${x.sug?` <span class="muted">(sugestão: PN ${esc(String(x.sug.numero||''))} pelo MSISDN)</span>`:''}`
@@ -4052,6 +4058,41 @@ async function finalizarRun(mes, casa, R){
   await setDoc(doc(db,'runs',mes), {gravadoEm:serverTimestamp(), gravadoPor:S.me.nome, publicadoEm:new Date().toISOString()}, {merge:true});
   await logAlt({tipo:'RUN finalizado', desde:mes, resumo:`RUN de ${mesTxt(mes)}: comissões ${R.rascEm?'publicadas':'do PHC mantidas'}; produção de ${mesTxt(mes)} fechada${abertos.length?`; ${abertos.length} RPN em aberto (${ok.mot})`:''}`});
   CMS_RUN = null; toast(`RUN de ${mesTxt(mes)} finalizado.`); return true;
+}
+// ---- Procurar em todos os RUN (Master / BO Financeiro): lê cada RUN do intervalo só ao carregar no botão ----
+async function procurarTodosRuns(qIn, de, ate, el){
+  const q = String(qIn||'').trim().toUpperCase(), qd = q.replace(/\D/g,'');
+  if (q.length < 4) { el.innerHTML = '<p class="muted">Escreva pelo menos 4 caracteres.</p>'; return; }
+  if (!de || !ate || de > ate) { el.innerHTML = '<p class="muted">Escolha o intervalo de meses.</p>'; return; }
+  const meses = []; for (let m=de; m<=ate && meses.length<36; m=somaMeses(m,1)) meses.push(m);
+  const bate = l => [l[RL.pos],l[RL.cod],l[RL.nif]].some(v=>String(v||'').toUpperCase().includes(q)) || (qd.length>=6 && [l[RL.msisdn],l[RL.nif]].some(v=>String(v||'').replace(/\D/g,'').includes(qd)));
+  const out = []; let lidos = 0, semRun = 0;
+  for (const mes of meses) {
+    el.innerHTML = `<p class="muted">A procurar no RUN de ${mesTxt(mes)}… (${lidos} de ${meses.length})</p>`;
+    const h = await getDoc(doc(db,'runs',mes)); lidos++; if (!h.exists()) { semRun++; continue; }
+    const bs = await getDocs(collection(db,'runs',mes,'blocos'));
+    const linhas = bs.docs.sort((a,b)=>(+a.id)-(+b.id)).flatMap(d=>d.data().linhas.map(x=>JSON.parse(x)));
+    const R = {mes, existe:true, ...h.data(), linhas}, idx = []; linhas.forEach((l,i)=>{ if (bate(l)) idx.push(i); });
+    if (!idx.length) continue;
+    let casa = null; if (R.fechado && R.calcN) { try { casa = (await casaDoFecho(R)).casa; } catch(_){} }
+    const porI = {}; (casa||[]).forEach(x=>porI[x.i]=x);
+    const porPos = {};
+    if (!casa) { const poss = [...new Set(idx.map(i=>String(linhas[i][RL.pos]||'').trim().toUpperCase()).filter(Boolean))];
+      for (let k=0; k<poss.length; k+=30) (await getDocs(query(collection(db,'rpn'), where('contratos','array-contains-any', poss.slice(k,k+30))))).docs.forEach(d=>{ const r={id:d.id,...d.data()}; (r.contratos||[]).forEach(p=>{ p=String(p).trim().toUpperCase(); if (!porPos[p] || (r.estado==='PN' && porPos[p].estado!=='PN')) porPos[p]=r; }); }); }
+    idx.forEach(i=>{ const l=linhas[i], x=porI[i], r = x ? x.r : porPos[String(l[RL.pos]||'').trim().toUpperCase()] || null;
+      out.push({mes, l, r, vend: x ? (x.uid ? (userNome(x.uid)||x.r?.vendedorNome||'') : (x.r?.vendedorNome||'')) : (r?.vendedorNome||''),
+        com: x && x.uid && !x.prm ? (x.com||0) : null, prm: SEM_COMISSAO.test(String(l[RL.cod]||'')), fechado: !!(R.fechado && R.calcN), manual: !!x?.manual }); });
+  }
+  if (!out.length) { el.innerHTML = `<p class="muted">Nenhuma linha com «${esc(qIn)}» nos RUN de ${mesTxt(de)} a ${mesTxt(ate)}${semRun?` (${semRun} mês(es) sem RUN carregado)`:''}.</p>`; return; }
+  const totV = out.reduce((a,o)=>a+(+o.l[RL.val]||0),0), totC = out.reduce((a,o)=>a+(o.com||0),0);
+  el.innerHTML = `<p style="margin:0 0 8px"><b>${out.length}</b> linha(s) em ${new Set(out.map(o=>o.mes)).size} RUN · recebido da Vodafone <b>${eur(totV)}</b>${isMaster()?` · comissão dos vendedores <b>${eur(totC)}</b>`:''}${semRun?` <span class="muted">· ${semRun} mês(es) sem RUN carregado</span>`:''}</p>
+    <table><thead><tr><th>RUN</th><th>Código</th><th>POS</th><th>MSISDN</th><th>NIF</th><th>Ativ. · desat.</th><th class="num">Recebido</th><th>Ficou em</th>${isMaster()?'<th class="num">Comissão vendedor</th>':''}</tr></thead><tbody>
+    ${out.slice(0,500).map(o=>{ const l=o.l; const onde = o.prm ? '<span class="badge">PRM · não vai para o vendedor</span>' + (o.r?` · PN ${esc(String(o.r.numero||''))}`:'')
+        : o.r ? `<a href="#" data-trp="${esc(o.r.id)}"><b>PN ${esc(String(o.r.numero||''))}</b></a> · ${esc(o.vend||'—')}${o.manual?' <span class="muted">(à mão)</span>':''}${o.fechado?'':' <span class="muted">(RUN por fechar: pelo POS)</span>'}`
+        : `<b style="color:var(--red-d)">sem PN</b> <span class="muted">${o.fechado?'(por imputar ou na agência)':'(RUN por fechar)'}</span>`;
+      return `<tr><td>${esc(mesTxt(o.mes))}</td><td><b>${esc(l[RL.cod])}</b></td><td style="font-size:12px">${esc(l[RL.pos]||'—')}</td><td>${esc(l[RL.msisdn]||'')}</td><td>${esc(l[RL.nif]||'')}</td><td style="font-size:12px">${fmtD(l[RL.cri])}${l[RL.des]?' · '+fmtD(l[RL.des]):''}</td><td class="num" style="${(+l[RL.val]||0)<0?'color:var(--red-d)':''}"><b>${eur(l[RL.val])}</b></td><td style="font-size:12px">${onde}</td>${isMaster()?`<td class="num">${o.com==null?'—':eur(o.com)}</td>`:''}</tr>`; }).join('')}
+    </tbody></table>${out.length>500?'<p class="muted">Mostradas as primeiras 500 linhas: afine a procura.</p>':''}`;
+  el.querySelectorAll('[data-trp]').forEach(a=>a.onclick=ev=>{ ev.preventDefault(); janelaComPN(a.dataset.trp); });
 }
 // RUN fechado: reconstrói a imputação a partir da fotografia (sem ler os PN)
 async function casaDoFecho(R){
