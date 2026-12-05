@@ -1856,8 +1856,8 @@ async function gerarProjetos(M){
 }
 // à entrada: Master/Coordenador/BO geram o mês corrente (se faltar) e, a partir do dia 28, o mês seguinte; o comercial fica a saber quantos tem para tratar
 // pendentes de um vendedor (ou de todos, para a chefia): «Por tratar» e «Adiado» — duas consultas simples, sem índice composto
-async function projPendentes(){
-  const col=collection(db,'projetos'), meu=isStaff()?[]:[where('vendedorUid','==',S.me.uid)];
+async function projPendentes(proprios){
+  const col=collection(db,'projetos'), meu=(isStaff()&&!proprios)?[]:[where('vendedorUid','==',S.me.uid)];
   const sn=await Promise.all(PROJ_PEND.map(e=>getDocs(query(col, ...meu, where('estado','==',e)))));
   return sn.flatMap(x=>x.docs.map(d=>({id:d.id, ...d.data()})));
 }
@@ -1925,36 +1925,55 @@ async function gerarGap(){
   if (n||r) toast(`Promo GAP: ${n} Projeto(s) de upgrade${r?` · ${r} cliente(s) já em renovação (assinalados)`:''}.`);
 }
 async function projetosAoEntrar(){
+  S.projDia=hojeLocal();
   setTimeout(()=>tempExpirados(), 6000);
   setTimeout(()=>cartSemanal(), 20000);
   try {
     if (isStaff()) {
       const cur=mesLocal(), alvo=[cur]; if (new Date().getDate()>=28) alvo.push(somaMeses(cur,1));
-      const g=(await getDoc(doc(db,'config','projetos'))).data()?.gerados||{};
+      const cfgPj=(await getDoc(doc(db,'config','projetos'))).data()||{}, g=cfgPj.gerados||{};
       for (const M of alvo) if (!g[M]) { const x=await gerarProjetos(M); if (x.criados) toast(`Projetos de ${M.split('-').reverse().join('/')}: ${x.criados} criados para a equipa.`); }
       await gerarGap().catch(e=>console.warn('Promo GAP',e));
-    } else {
-      const L=await projPendentes(), mudou=contarProj(L), livre=!S.dirty && !location.hash.startsWith('#/rpn/') && !location.hash.startsWith('#/novo');
+      if (!cfgPj.adiadosMes) await corrigirMesAdiados().catch(e=>console.warn('Projetos adiados',e));
+    }
+    if (!isStaff() || coordComCarteira()) {
+      const L=await projPendentes(true), mudou=contarProj(L), livre=!S.dirty && !location.hash.startsWith('#/rpn/') && !location.hash.startsWith('#/novo');
       if (mudou && livre) render();
       const atr=L.filter(p=>projParaHoje(p)&&projAtrasado(p)).sort((a,b)=>(a.alertaEm||'').localeCompare(b.alertaEm||''));
       // aviso do dia: os Projetos que chegaram à data desde a última entrada (na primeira entrada de cada dia)
       const hj=hojeLocal(), kd='rpn-pj-visto-'+S.me.uid; let ult=''; try{ ult=localStorage.getItem(kd)||''; }catch(e){}
       const ontem=(()=>{ const d=new Date(hj+'T12:00:00'); d.setDate(d.getDate()-1); return d.toISOString().slice(0,10); })();
       const desde=ult||ontem, soHoje=desde>=ontem;
-      const novos=ult===hj?[]:L.filter(p=>!projAtrasado(p) && (p.alertaEm||'')>desde && (p.alertaEm||'')<=hj).sort((a,b)=>(a.alertaEm||'').localeCompare(b.alertaEm||''));
+      const chegaram=ult===hj?[]:L.filter(p=>!projAtrasado(p) && (p.alertaEm||'')>desde && (p.alertaEm||'')<=hj).sort((a,b)=>(a.alertaEm||'').localeCompare(b.alertaEm||''));
+      const adiados=chegaram.filter(p=>p.estado==='Adiado'), novos=chegaram.filter(p=>p.estado!=='Adiado');
+      const ultAd=p=>(p.adiamentos||[]).slice(-1)[0]||{};
+      const tbAd=`<div class="scroll" style="max-height:${novos.length||atr.length?180:300}px"><table id="pj-ad-t"><thead><tr><th>Nova data</th><th>Cliente</th><th>Alerta original</th><th class="num">Adiado</th><th>Último motivo</th></tr></thead><tbody>${adiados.map(p=>`<tr><td>${fmtD(p.alertaEm)}</td><td><b>${esc(p.clienteNome)}</b></td><td>${fmtD(p.alertaOriginal)}</td><td class="num">${(p.adiamentos||[]).length}×</td><td class="muted" style="font-size:12px">${esc(ultAd(p).motivo||'')}</td></tr>`).join('')}</tbody></table></div>`;
       const tb=(id,ps,atraso)=>`<div class="scroll" style="max-height:${atraso&&novos.length?180:300}px"><table id="${id}"><thead><tr><th>Alerta</th><th>Cliente</th><th class="num">Linhas</th><th class="num">${atraso?'Há':'RLMC €'}</th></tr></thead><tbody>${ps.map(p=>`<tr><td>${fmtD(p.alertaEm)}</td><td><b>${esc(p.clienteNome)}</b>${projGap(p)?' <span style="font-size:11px;color:#1d4ed8;font-weight:600">⬆ Promo GAP</span>':''}${p.gap?' <span style="font-size:11px;color:#1d4ed8;font-weight:600">+ ⬆ GAP</span>':''}</td><td class="num">${p.nLinhas||0}</td><td class="num">${atraso?diasAtraso(p.alertaEm)+' dias':eur(p.totRLMC)}</td></tr>`).join('')}</tbody></table></div>`;
       const mostrar=()=>{ modal(`${atr.length?`<h2 style="color:var(--red-d)">Tem ${atr.length} Projeto(s) em atraso</h2>
         <p class="muted" style="margin-top:0">São de meses anteriores e ainda não têm decisão. Cada um tem de ficar com proposta criada, adiado (com nova data) ou perdido (com motivo).</p>${tb('pj-av-t',atr,true)}`:''}
         ${novos.length?`<h2 id="pj-hj-h" style="${atr.length?'margin-top:16px':''}">${soHoje?`Hoje chegam à data ${novos.length} Projeto(s)`:`Chegaram à data ${novos.length} Projeto(s) desde ${fmtD(desde)}`}</h2>
         <p class="muted" style="margin-top:0">${novos.some(projGap)?'<b style="color:#1d4ed8">⬆ Promo GAP</b>: faz 1 ano do negócio — proponha ao cliente o upgrade. ':''}${novos.some(p=>!projGap(p))?'Os restantes: faltam 6 meses para o fim da fidelização. ':''}Já estão na lista «Para tratar».</p>${tb('pj-hj-t',novos,false)}`:''}
+        ${adiados.length?`<h2 id="pj-adh" style="${atr.length||novos.length?'margin-top:16px':''};color:#6d28d9">${soHoje?`Voltam hoje ${adiados.length} Projeto(s) que tinha adiado`:`Voltaram ${adiados.length} Projeto(s) que tinha adiado`}</h2>
+        <p class="muted" style="margin-top:0">Chegou a data que escolheu. Têm de ficar com proposta criada, novo adiamento ou perdido.</p>${tbAd}`:''}
         <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" id="c">Fechar</button><button class="btn pri" id="ok">Ver os Projetos</button></div>`, (m,close)=>{
           m.querySelector('#c').onclick=close; m.querySelector('#ok').onclick=()=>{ close(); PJ.tab='tratar'; location.hash='#/projetos'; }; });
         try{ localStorage.setItem(kd,hj); }catch(e){} };
-      if (!atr.length && !novos.length) { try{ localStorage.setItem(kd,hj); }catch(e){} }
+      if (!atr.length && !novos.length && !adiados.length) { try{ localStorage.setItem(kd,hj); }catch(e){} }
       else if (livre) mostrar(); else S.avisoPend=mostrar;   // a meio de um RPN: o aviso aparece quando sair dele
     }
   } catch(e){ console.warn('Projetos:', e); }
 }
+// coordenador que também vende (tem nº de vendedor): recebe o aviso dos seus Projetos, como os comerciais
+const coordComCarteira = () => perfil()==='coordenador' && !!S.me?.vendedorPHC;
+// uma vez: os Projetos já adiados passam para o mês da nova data (antes ficavam no mês do alerta original)
+async function corrigirMesAdiados(){
+  const sn=await getDocs(query(collection(db,'projetos'), where('estado','==','Adiado'))); let n=0;
+  for (const d of sn.docs) { const p=d.data(), M=String(p.alertaEm||'').slice(0,7);
+    if (M && M!==p.mes) { await updateDoc(d.ref,{mes:M, mesOriginal:p.mesOriginal||p.mes||String(p.alertaOriginal||'').slice(0,7)}); n++; } }
+  await setDoc(doc(db,'config','projetos'),{adiadosMes:hojeLocal(), adiadosMesN:n},{merge:true});
+}
+// página aberta de um dia para o outro: ao voltar ao separador num dia novo, refaz a verificação dos Projetos (e o aviso do dia)
+document.addEventListener('visibilitychange',()=>{ if (document.visibilityState==='visible' && S.me && S.projDia && S.projDia!==hojeLocal()) projetosAoEntrar(); });
 // quem pode ter Projetos: comerciais e qualquer conta com carteira (nº de vendedor PHC), mais quem já tem algum atribuído
 const vendedoresProj = (extra=[]) => Object.entries(S.users).filter(([uid,u])=>(u.ativo!==false && (u.perfil==='comercial' || u.vendedorPHC)) || extra.includes(uid)).map(([uid,u])=>({uid,nome:u.nome})).sort((a,b)=>a.nome.localeCompare(b.nome));
 const PJ = {tab:'tratar', mes:null, vend:'', lista:[], cfg:{}};
@@ -1962,8 +1981,10 @@ const PJ_TRATADOS=['Em negociação','Ganho','Perdido'];
 async function projResumo(){
   const m=$('#main'), stf=isStaff(), cur=mesLocal(), meses=[5,4,3,2,1,0].map(i=>somaMeses(cur,-i)), col=collection(db,'projetos');
   try {
-    const sn = stf ? [await getDocs(query(col, where('mes','in',meses)))] : await Promise.all(meses.map(M=>getDocs(query(col, where('vendedorUid','==',S.me.uid), where('mes','==',M)))));
-    PJ.res = sn.flatMap(x=>x.docs.map(d=>({id:d.id, ...d.data()})));
+    const sn = stf ? await Promise.all(['mes','mesOriginal'].map(k=>getDocs(query(col, where(k,'in',meses)))))
+                   : await Promise.all(['mes','mesOriginal'].flatMap(k=>meses.map(M=>getDocs(query(col, where('vendedorUid','==',S.me.uid), where(k,'==',M))))));
+    const vis={}; sn.forEach(x=>x.docs.forEach(d=>{ vis[d.id]={id:d.id, ...d.data()}; }));
+    PJ.res = Object.values(vis);
   } catch(e){ m.innerHTML=`<div class="card">${esc(errTxt(e))}</div>`; return; }
   desenharResumo(meses);
 }
@@ -1971,7 +1992,7 @@ function desenharResumo(meses){
   if (!S.me || !location.hash.startsWith('#/projetos')) return;
   const m=$('#main'), stf=isStaff(), v=PJ.rvend||'', vends=vendedoresProj(PJ.res.map(p=>p.vendedorUid));
   const L=PJ.res.filter(p=>!stf || !v || (v==='__sem' ? !p.vendedorUid : p.vendedorUid===v));
-  const c=(M,f)=>{ const g=L.filter(p=>(!M||p.mes===M) && f(p)); return {n:g.length, rl:g.reduce((a,p)=>a+(+p.totRLMC||0),0)}; };
+  const c=(M,f)=>{ const g=L.filter(p=>(!M||(p.mesOriginal||p.mes)===M) && (M||meses.includes(p.mesOriginal||p.mes)) && f(p)); return {n:g.length, rl:g.reduce((a,p)=>a+(+p.totRLMC||0),0)}; };
   const pt=p=>!PJ_TRATADOS.includes(p.estado), tr=p=>PJ_TRATADOS.includes(p.estado), td=()=>true;
   const cols=[...meses, null], mn=M=>{ const [y,mm]=M.split('-'); return ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][+mm-1]+' '+y; };
   const lin=(t,f,k,cls)=>`<tr${cls?` class="${cls}"`:''}><td>${t}</td>${cols.map(M=>{ const x=c(M,f); return `<td class="num"${M?'':' style="font-weight:700;background:#f9fafb"'}>${k==='n'?x.n:eur(x.rl)}</td>`; }).join('')}</tr>`;
@@ -1981,7 +2002,7 @@ function desenharResumo(meses){
       <div class="tabs" style="margin:0;border:0"><a data-pt="tratar">Para tratar</a><a data-pt="mapa">Mapa do mês</a><a data-pt="resumo" class="on">Resumo</a></div>
       ${stf?`<select id="pj-rv" style="max-width:240px"><option value="">Todos os vendedores</option><option value="__sem" ${v==='__sem'?'selected':''}>Por atribuir</option>${vends.map(u=>`<option value="${u.uid}" ${v===u.uid?'selected':''}>${esc(u.nome)}</option>`).join('')}</select>`:''}
     </div>
-    <p class="muted" style="margin:0 0 12px;font-size:12px">Projetos pelo mês do alerta, nos últimos 6 meses. <b>Por tratar</b> = Por tratar + Adiado (ainda sem decisão). <b>Tratados</b> = Em negociação + Ganho + Perdido. RLMC potencial em €.</p>
+    <p class="muted" style="margin:0 0 12px;font-size:12px">Projetos pelo mês do alerta original (um Projeto adiado conta no mês em que nasceu), nos últimos 6 meses. <b>Por tratar</b> = Por tratar + Adiado (ainda sem decisão). <b>Tratados</b> = Em negociação + Ganho + Perdido. RLMC potencial em €.</p>
     <div class="scroll"><table id="pj-res"><thead><tr><th></th>${cols.map(M=>`<th class="num">${M?mn(M):'Total'}</th>`).join('')}</tr></thead><tbody>
       ${lin('<b>Por tratar</b> · Nº',pt,'n')}${lin('<b>Por tratar</b> · RLMC €',pt,'rl')}
       ${lin('<b>Tratados</b> · Nº',tr,'n')}${lin('<b>Tratados</b> · RLMC €',tr,'rl')}
@@ -2014,7 +2035,7 @@ function desenharProjetos(){
   if (stf) PJ.lista.forEach(p=>{ if (tratar && !projParaHoje(p)) return; const k=p.vendedorUid||'__sem', o=porV[k]=porV[k]||{nome:p.vendedorNome||'Por atribuir',n:0,rl:0,sc:0,tr:0,ga:0,at:0,dias:0,mes:0};
     o.n++; o.rl+=+p.totRLMC||0; o.sc+=+p.totScore||0; if(p.estado!=='Por tratar') o.tr++; if(p.estado==='Ganho') o.ga++;
     if (projAtrasado(p)) { o.at++; o.dias=Math.max(o.dias, diasAtraso(p.alertaEm)); } else o.mes++; });
-  const linha = p => `<tr class="click" data-pj="${esc(p.id)}"><td>${fmtD(p.alertaEm)}${(p.alertaEm||'')>h?' <span class="muted" style="font-size:11px">· ainda não</span>':''}${tratar&&projAtrasado(p)?` <span style="font-size:11px;color:var(--red-d);font-weight:600">· há ${diasAtraso(p.alertaEm)} dias</span>`:''}</td><td><b>${esc(p.clienteNome)}</b></td><td>${esc(p.nif)}</td>${stf?`<td>${p.vendedorUid?esc(p.vendedorNome):'<span style="color:var(--red-d)">por atribuir</span>'}</td>`:''}<td class="num">${p.nLinhas||0}${(p.linhas||[]).some(l=>l.confirmar)?' <span title="Há linhas sem MSISDN: confirmar se ainda estão ativas" style="color:#b45309">⚠</span>':''}</td><td class="num">${eur(p.totRLMC)}</td><td class="num">${n3(p.totScore)}</td><td>${fmtD(p.fimEm)}</td><td><span class="badge pj-${PROJ_ESTADOS.indexOf(p.estado)}">${esc(p.estado)}</span>${(p.adiamentos||[]).length?` <span class="muted" style="font-size:11px">adiado ${p.adiamentos.length}×</span>`:''}${p.propostaId?` <span class="muted" style="font-size:11px">${esc(p.propostaId)}</span>`:''}${p.rpnNumero?` <span class="muted" style="font-size:11px">RPN ${esc(p.rpnNumero)}</span>`:''}${p.origem==='manual'?(p.retomaDe?` <span class="muted" style="font-size:11px" title="Retomado de um Projeto perdido em ${fmtD(p.retomaEm)}">↻ retomado</span>`:` <span class="muted" style="font-size:11px" title="Criado à mão${p.criadoPorNome?' por '+esc(p.criadoPorNome):''}">✎ manual</span>`):''}${projGap(p)?` <span style="font-size:11px;color:#1d4ed8;font-weight:600" title="Faz 1 ano do negócio: propor o upgrade Promo GAP">⬆ Promo GAP</span>`:''}${p.origem==='phc'?` <span class="muted" style="font-size:11px" title="Projeto vindo do PHC nº ${esc(String(p.phcObrano||''))}${p.probTxt?' · probabilidade '+esc(p.probTxt):''}">PHC${p.probabilidade?' · '+p.probabilidade+'%':''}</span>`:''}${p.gap?` <span style="font-size:11px;color:#1d4ed8;font-weight:600" title="Também elegível para Promo GAP (1 ano dos PN ${esc(p.gap.pns||'')})">+ ⬆ GAP</span>`:''}</td></tr>`;
+  const linha = p => `<tr class="click" data-pj="${esc(p.id)}"><td>${fmtD(p.alertaEm)}${(p.alertaEm||'')>h?' <span class="muted" style="font-size:11px">· ainda não</span>':''}${(p.adiamentos||[]).length&&p.alertaOriginal&&p.alertaOriginal!==p.alertaEm?`<div style="font-size:11px;color:#6d28d9">adiado de ${fmtD(p.alertaOriginal)}</div>`:''}${tratar&&projAtrasado(p)?` <span style="font-size:11px;color:var(--red-d);font-weight:600">· há ${diasAtraso(p.alertaEm)} dias</span>`:''}</td><td><b>${esc(p.clienteNome)}</b></td><td>${esc(p.nif)}</td>${stf?`<td>${p.vendedorUid?esc(p.vendedorNome):'<span style="color:var(--red-d)">por atribuir</span>'}</td>`:''}<td class="num">${p.nLinhas||0}${(p.linhas||[]).some(l=>l.confirmar)?' <span title="Há linhas sem MSISDN: confirmar se ainda estão ativas" style="color:#b45309">⚠</span>':''}</td><td class="num">${eur(p.totRLMC)}</td><td class="num">${n3(p.totScore)}</td><td>${fmtD(p.fimEm)}</td><td><span class="badge pj-${PROJ_ESTADOS.indexOf(p.estado)}">${esc(p.estado)}</span>${(p.adiamentos||[]).length?` <span class="muted" style="font-size:11px">adiado ${p.adiamentos.length}×</span>`:''}${p.propostaId?` <span class="muted" style="font-size:11px">${esc(p.propostaId)}</span>`:''}${p.rpnNumero?` <span class="muted" style="font-size:11px">RPN ${esc(p.rpnNumero)}</span>`:''}${p.origem==='manual'?(p.retomaDe?` <span class="muted" style="font-size:11px" title="Retomado de um Projeto perdido em ${fmtD(p.retomaEm)}">↻ retomado</span>`:` <span class="muted" style="font-size:11px" title="Criado à mão${p.criadoPorNome?' por '+esc(p.criadoPorNome):''}">✎ manual</span>`):''}${projGap(p)?` <span style="font-size:11px;color:#1d4ed8;font-weight:600" title="Faz 1 ano do negócio: propor o upgrade Promo GAP">⬆ Promo GAP</span>`:''}${p.origem==='phc'?` <span class="muted" style="font-size:11px" title="Projeto vindo do PHC nº ${esc(String(p.phcObrano||''))}${p.probTxt?' · probabilidade '+esc(p.probTxt):''}">PHC${p.probabilidade?' · '+p.probabilidade+'%':''}</span>`:''}${p.gap?` <span style="font-size:11px;color:#1d4ed8;font-weight:600" title="Também elegível para Promo GAP (1 ano dos PN ${esc(p.gap.pns||'')})">+ ⬆ GAP</span>`:''}</td></tr>`;
   const cols = stf?9:8, sep = (t,cor) => `<tr class="pj-sep"><td colspan="${cols}" style="background:${cor};font-weight:700;font-size:12px">${t}</td></tr>`;
   let corpo='';
   if (tratar) {   // em atraso (por mês, do mais antigo para o mais recente) e depois o mês corrente
@@ -2243,7 +2264,7 @@ function abrirProjeto(p, apos){
         m2.querySelector('#c').onclick=close2;
         m2.querySelector('#ok').onclick=async()=>{ const d=m2.querySelector('#ad-d').value, mo=m2.querySelector('#ad-m').value.trim();
           if(!d || d<dMin) return toast('A nova data tem de ser depois de hoje.',true); if(d>dMax) return toast(`Não pode adiar para depois de ${fmtD(dMax)}.`,true); if(mo.length<3) return toast('Indique o motivo.',true);
-          try{ await updateDoc(doc(db,'projetos',p.id),{estado:'Adiado', alertaEm:d, alertaOriginal:orig, adiamentos:[...(p.adiamentos||[]),{em:new Date().toISOString(), porUid:S.me.uid, porNome:S.me.nome, de:p.alertaEm, para:d, motivo:mo}], atualizadoEm:serverTimestamp(), atualizadoPor:S.me.uid});
+          try{ await updateDoc(doc(db,'projetos',p.id),{estado:'Adiado', alertaEm:d, alertaOriginal:orig, mes:d.slice(0,7), mesOriginal:p.mesOriginal||p.mes||String(orig).slice(0,7), adiamentos:[...(p.adiamentos||[]),{em:new Date().toISOString(), porUid:S.me.uid, porNome:S.me.nome, de:p.alertaEm, para:d, motivo:mo}], atualizadoEm:serverTimestamp(), atualizadoPor:S.me.uid});
             close2(); toast(`Projeto adiado para ${fmtD(d)}.`); apos(); }catch(e){ toast(errTxt(e),true); } }; }); });
     m.querySelector('#pj-lg')?.addEventListener('click',()=>{ close(); ligarProjeto(p, apos); });
     m.querySelector('#pj-dl')?.addEventListener('click',async()=>{ if(!confirm('Desligar o Projeto da proposta / RPN? O Projeto volta a «Por tratar».')) return;
