@@ -4095,7 +4095,8 @@ async function fecharRun(mes, fechar, casa){
 async function finalizarRun(mes, casa, R){
   const fim = mes+'-31';
   const sn = await getDocs(query(collection(db,'rpn'), where('estado','in',[...ABERTOS,'Em Conferência'])));
-  const abertos = sn.docs.map(d=>({id:d.id,...d.data()})).filter(r=>String(r.submetidoEm||r.data||'').slice(0,10) <= fim).sort((a,b)=>(a.numero||0)-(b.numero||0));
+  // só os que ainda contariam para este mês: um RPN com data do PN num mês seguinte (ex.: à espera do 1229) já não mexe na produção deste mês
+  const abertos = sn.docs.map(d=>({id:d.id,...d.data()})).filter(r=>String(r.submetidoEm||r.data||'').slice(0,10) <= fim && mesConta(r) <= mes).sort((a,b)=>(a.numero||0)-(b.numero||0));
   if (!R.comPHC && !R.rascEm) return toast('Grave primeiro o rascunho das comissões («Gravar rascunho») e confira-o.', true);
   // regra (Ricardo, dez 2026): todas as linhas têm de estar num PN ou na agência (as dos RUN com comissões vindas do PHC já foram pagas pelo PHC)
   const porTratar = R.rascEm || !R.comPHC ? linhasPorTratar(casa) : [];
@@ -4111,7 +4112,7 @@ async function finalizarRun(mes, casa, R){
       <li>${R.comPHC&&!R.rascEm?'As comissões deste RUN vieram do PHC e ficam como estão.':'As comissões do rascunho ficam <b>visíveis aos vendedores</b> (ranking e detalhe por PN).'}</li>
       <li>O cálculo e a rentabilidade de cada PN ficam guardados; o RUN fica fechado (sem reimportar, regravar nem atribuir).</li>
       <li><b>A produção de ${mesTxt(mes)} fecha</b>: deixa de ser possível conferir PN com data até ${fmtD(fim.replace(/-31$/, '-'+String(new Date(+mes.slice(0,4), +mes.slice(5,7), 0).getDate())))}. Novos PN passam a ter data a partir de ${fmtD(somaMeses(mes,1)+'-01')}.</li></ol>
-    ${abertos.length?`<div class="warnbox"><b>⚠ ${abertos.length} RPN submetido(s) até ${mesTxt(mes)} ainda em aberto.</b> Se finalizar, estes negócios contam na produção do mês em que forem conferidos (não em ${mesTxt(mes)}).
+    ${abertos.length?`<div class="warnbox"><b>⚠ ${abertos.length} RPN submetido(s) até ${mesTxt(mes)} ainda em aberto e com data de ${mesTxt(mes)} ou anterior.</b> Se finalizar, estes negócios contam na produção do mês em que forem conferidos (não em ${mesTxt(mes)}).
       <div class="scroll" style="max-height:180px;margin-top:6px"><table><tbody>${abertos.map(r=>`<tr><td><b>${esc(r.numero||'')}</b></td><td>${esc(r.estado)}</td><td>${esc(r.cliente?.nome||'')}</td><td>${esc(r.vendedorNome||'')}</td><td>${esc(r.boNome||'')}</td><td>${fmtD(String(r.submetidoEm||r.data||'').slice(0,10))}</td></tr>`).join('')}</tbody></table></div>
       <label style="margin-top:8px">Motivo para finalizar com RPN em aberto</label><input id="fz-mot" style="width:100%"></div>`:'<p class="muted">✓ Não há RPN em aberto submetidos até este mês.</p>'}
     <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn" id="fz-c">Cancelar</button><button class="btn pri" id="fz-ok">Finalizar RUN</button></div>`, (m,close)=>{
