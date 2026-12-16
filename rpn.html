@@ -208,12 +208,13 @@ onAuthStateChanged(auth, async user => {
     const snap = await getDoc(doc(db,'users',user.uid));
     if (!snap.exists() || !snap.data().ativo) { $('#app').innerHTML = `<div class="login card"><h2>Conta sem acesso</h2><p class="muted">A conta ${esc(user.email)} não tem perfil ativo. Contacte o administrador.</p><button class="btn" id="out">Sair</button></div>`; $('#out').onclick=()=>signOut(auth); return; }
     S.me = {uid:user.uid, ...snap.data()};
-    S.projN = 0; S.projAtr = 0; Object.assign(AT,{lista:null, mes:null, listaMes:null, extra:[], f:{estado:'',txt:'',meus:null}, cur:null, tab:'pedido', pend:null}); AT_EM = 0; Object.assign(CL,{q:'', nif:null, tab:'ficha', f:null, edit:false, novo:false, d:{}}); Object.assign(PJ,{tab:'tratar', mes:null, vend:'', lista:[], cfg:{}});
+    S.projN = 0; S.projAtr = 0; S.atMsgN = 0; Object.assign(AT,{lista:null, mes:null, listaMes:null, extra:[], f:{estado:'',txt:'',meus:null}, cur:null, tab:'pedido', pend:null}); AT_EM = 0; Object.assign(CL,{q:'', nif:null, tab:'ficha', f:null, edit:false, novo:false, d:{}}); Object.assign(PJ,{tab:'tratar', mes:null, vend:'', lista:[], cfg:{}});
     await Promise.all([loadUsers(), loadProdutos()]);
     handlePropostaParam();
     comissaoSemanal();
     render();
     projetosAoEntrar();   // não bloqueia a entrada
+    setTimeout(()=>atMsgAoEntrar(), 1500);   // 💬 no menu Atividades
     if (isStaff()) setTimeout(()=>agenteDados(trimId(mesLocal())).catch(()=>{}), 4000);   // performance do agente: 1×/dia, pela primeira pessoa da staff
     setTimeout(()=>atAgendadasDistribuir(), 2500);
     setTimeout(()=>rpnAgendadosDistribuir(), 3500);   // RPN agendados que chegaram à data → BackOffice   // Atividades agendadas que chegaram à data → BackOffice
@@ -282,7 +283,7 @@ function render(){
   clearSubs();
   const h = location.hash || '#/lista';
   if (S.avisoPend && !S.dirty && !h.startsWith('#/rpn/') && !h.startsWith('#/novo')) { const av=S.avisoPend; S.avisoPend=null; setTimeout(av,0); }
-  const nav = [['#/lista','RPNs'],['#/atividades','Atividades'],[PROPOSTAS_URL,'Propostas ↗'],['#/clientes','Clientes']];   // «Novo RPN» é o botão dentro de RPNs
+  const nav = [['#/lista','RPNs'],['#/atividades','Atividades'+atNavMsg()],[PROPOSTAS_URL,'Propostas ↗'],['#/clientes','Clientes']];   // «Novo RPN» é o botão dentro de RPNs
   nav.push(['#/projetos','Projetos'+navProj()]);
   if (isStaff()) nav.push(['#/catalogo','Tarifário']);
   if (isBO()) nav.push(['#/producao','Produção BO']);
@@ -1092,7 +1093,7 @@ async function msgEstado(id, r, antigo, novo){
   else if (novo==='Em Conferência') extra='O processo está implementado. Segue para conferência interna e passa depois a PN.';
   const agora=new Date().toISOString(), texto=`Novo estado: "${estTxt(novo)}"`+(extra?'\n'+extra:'');
   try { await addDoc(collection(db,'rpn',id,'mensagens'),{texto, auto:true, porUid:S.me.uid, porNome:S.me.nome, em:serverTimestamp()});
-    const u={em:agora, porUid:S.me.uid, porNome:S.me.nome, auto:true}; await setDoc(doc(db,'rpn',id),{msgUlt:u, msgLido:{[S.me.uid]:agora}},{merge:true});
+    const u={em:agora, porUid:S.me.uid, porNome:S.me.nome, auto:true, pend:true}; await setDoc(doc(db,'rpn',id),{msgUlt:u, msgLido:{[S.me.uid]:agora}},{merge:true});
     if (S.cur?.id===id) { S.cur.msgUlt=u; S.cur.msgLido={...(S.cur.msgLido||{}),[S.me.uid]:agora}; }
   } catch(e){ console.warn('msgEstado',e); }
 }
@@ -2367,12 +2368,21 @@ const atDias = r => { const d0=String(r.submetidoEm||'').slice(0,10); if(!d0) re
 const atHist = (id, acao, detalhe) => addDoc(collection(db,'atividades',id,'historico'),{acao, detalhe:detalhe||'', porUid:S.me.uid, porNome:S.me.nome, em:serverTimestamp()}).catch(e=>console.warn('atHist',e));
 const atMsisdns = t => [...new Set(String(t||'').split(/[,;\n\/]+/).map(normMsisdn).filter(x=>x.length>=9))];
 // aviso automático ao vendedor quando a BO muda o estado
+// contador de mensagens por ler no menu Atividades (como o 💬 do menu RPNs)
+const atNavMsg = () => S.atMsgN ? ` <b id="at-msg" title="Atividades com mensagens por ler" style="background:var(--red);color:#fff;border-radius:10px;padding:1px 7px;font-size:11px">💬 ${S.atMsgN}</b>` : '';
+function atMsgMostra(n){ S.atMsgN=n||0; const a=document.querySelector('header nav a[href="#/atividades"]'); if (a) a.innerHTML='Atividades'+atNavMsg(); }
+// à entrada: uma consulta, só às Atividades com mensagem pendente (o Master conta só as suas, como na lista)
+async function atMsgAoEntrar(){
+  try { const col=collection(db,'atividades'), meu=isStaff()?[]:[where('vendedorUid','==',S.me.uid)];
+    const sn=await getDocs(query(col, ...meu, where('msgUlt.pend','==',true)));
+    atMsgMostra(sn.docs.map(d=>({id:d.id,...d.data()})).filter(msgPorLer).length); } catch(e){ console.warn('Atividades por ler', e); }
+}
 async function atAviso(id, r, antigo, novo){
   if (!id || antigo===novo || !r.vendedorUid || S.me.uid===r.vendedorUid || novo==='Em Elaboração') return;
   const extra = novo==='Concluído' ? (r.resposta?'Relatório BackOffice: '+r.resposta:'') : (['Pendente Comercial','A aguardar','Cancelado','Recusado'].includes(novo) && r.motivo ? 'Motivo: '+r.motivo : '');
   const agora=new Date().toISOString(), texto=`Novo estado: "${novo}"`+(extra?'\n'+extra:'');
   try { await addDoc(collection(db,'atividades',id,'mensagens'),{texto, auto:true, porUid:S.me.uid, porNome:S.me.nome, em:serverTimestamp()});
-    const u={em:agora, porUid:S.me.uid, porNome:S.me.nome, auto:true}; await setDoc(doc(db,'atividades',id),{msgUlt:u, msgLido:{[S.me.uid]:agora}},{merge:true});
+    const u={em:agora, porUid:S.me.uid, porNome:S.me.nome, auto:true, pend:true}; await setDoc(doc(db,'atividades',id),{msgUlt:u, msgLido:{[S.me.uid]:agora}},{merge:true});
     if (AT.cur?.id===id) { AT.cur.msgUlt=u; AT.cur.msgLido={...(AT.cur.msgLido||{}),[S.me.uid]:agora}; }
   } catch(e){ console.warn('atAviso',e); }
 }
@@ -2409,7 +2419,7 @@ function atDesenhaLista(){
   // em cima as datas mais perto de hoje: as de hoje, depois ontem/amanhã… (as agendadas para daqui a meses ficam mais abaixo)
   const atHoje = new Date(hojeLocal()+'T12:00:00'), atPerto = r => { const d=atChave(r); return d ? Math.abs(Math.round((new Date(d+'T12:00:00')-atHoje)/864e5)) : 99999; };
   if (!f.estados) { try { f.estados=JSON.parse(localStorage.getItem('at-estados')||'[]'); } catch(_){ f.estados=[]; } }
-  const rows=base.filter(r=>!f.estados.length || f.estados.includes(r.estado)).sort((a,b)=>(isBO()?atOrdemBO(a,b):0) || atPerto(a)-atPerto(b) || atChave(b).localeCompare(atChave(a)) || (b.numero||0)-(a.numero||0)), nMsg=all.filter(msgPorLer).length;
+  const rows=base.filter(r=>!f.estados.length || f.estados.includes(r.estado)).sort((a,b)=>(isBO()?atOrdemBO(a,b):0) || atPerto(a)-atPerto(b) || atChave(b).localeCompare(atChave(a)) || (b.numero||0)-(a.numero||0)), nMsg=all.filter(msgPorLer).length; atMsgMostra(nMsg);
   $('#main').innerHTML=`${isBO()?filaBarra('at', all):''}
     <div class="chips multi" title="Clique nos estados para os mostrar ou esconder (pode escolher vários)"><div class="chip ${!f.estados.length?'on':''}" data-e=""><span class="muted">Todas</span><b>${base.length}</b></div>
       ${AT_ESTADOS.map(e=>`<div class="chip ${f.estados.includes(e)?'on':''}" data-e="${esc(e)}" title="${esc(e)}"><span class="muted">${esc(e)}</span><b>${cnt[e]||0}</b></div>`).join('')}</div>
